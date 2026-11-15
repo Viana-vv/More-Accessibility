@@ -64,7 +64,18 @@ export interface RenderedPageSnapshot {
   captureMessage?: string;
 }
 
+export interface CriterionCoverage {
+  criterion: string;
+  title: string;
+  level: 'A' | 'AA';
+  guidance: string;
+  mode: 'partial' | 'manual';
+  ruleIds: string[];
+  evaluation: 'evaluated' | 'no-observations' | 'not-evaluated';
+}
+
 export interface AuditReport {
+  coverage?: CriterionCoverage[];
   target: PageTarget;
   snapshot: RenderedPageSnapshot;
   results: RuleResult[];

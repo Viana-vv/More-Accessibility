@@ -24,7 +24,7 @@ export function createLocalServer(options: ServerOptions = {}): Server {
     try {
       const path = new URL(request.url ?? '/', 'http://localhost').pathname;
       if (request.method === 'GET' && options.staticRoot && path !== '/health' && !path.startsWith('/api/')) {
-        const requested = path === '/' ? 'index.html' : path === '/logo.png' && options.logoPath ? options.logoPath : path.slice(1);
+        const requested = path === '/' ? 'index.html' : path === '/logo.png' && options.logoPath ? pathUtil.resolve(options.logoPath) : path.slice(1);
         const filePath = pathUtil.resolve(pathUtil.isAbsolute(requested) ? requested : pathUtil.join(options.staticRoot, requested));
         const rootPath = pathUtil.resolve(options.staticRoot);
         if (path !== '/logo.png' && !filePath.startsWith(`${rootPath}${pathUtil.sep}`)) return json(response, 403, { error: 'Recurso bloqueado.' });

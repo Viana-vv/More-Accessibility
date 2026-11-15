@@ -1,37 +1,131 @@
 # More-Accessibility
-## Analisador local de acessibilidade
 
-Aplicação local para analisar somente a URL informada, coletando o DOM renderizado por Chrome DevTools Protocol e executando regras próprias baseadas na WCAG 2.2. O projeto não usa axe-core, Lighthouse, Playwright ou Puppeteer e não rastreia outras páginas do domínio.
+O More-Accessibility é uma aplicação local para encontrar barreiras de acessibilidade em páginas web e orientar sua correção. Você informa uma URL, o sistema captura o conteúdo renderizado no navegador e executa regras próprias baseadas na WCAG 2.2.
 
-### Instalação
+Os resultados mostram o elemento afetado, as evidências encontradas, o critério relacionado e uma orientação de melhoria. A interface também distingue problemas detectados de situações que precisam de avaliação humana.
 
-```bash
+## Por que usar
+
+Uma página pode parecer correta visualmente e ainda apresentar dificuldades para quem usa teclado, leitor de tela, ampliação de texto ou comandos de voz. O projeto ajuda quem desenvolve, testa ou mantém interfaces a identificar essas barreiras e organizar o trabalho de correção.
+
+A proposta é tornar o diagnóstico mais compreensível: mostrar o que foi observado, por que merece atenção e o que verificar em seguida. Os relatórios podem ser exportados para compartilhar os achados com a equipe.
+
+O motor é próprio, com captura via Chrome DevTools Protocol (CDP), sem axe-core, Lighthouse, Playwright ou Puppeteer. Isso permite evoluir as regras e suas evidências dentro do próprio projeto.
+
+## O que o projeto oferece
+
+- Análise da URL informada, a partir do DOM renderizado.
+- Verificações de contraste, imagens, nomes de controles, rótulos, links, títulos, foco, tamanho de alvo, idioma, tabelas, finalidade de campos e restrições de zoom.
+- Resultados com evidências, impacto e orientações de correção; exemplos de código quando disponíveis.
+- Busca por critério, descrição ou elemento, com filtros de categoria e revisão humana.
+- Catálogo dos 55 critérios WCAG 2.2 A/AA, organizado em Perceptível, Operável, Compreensível e Robusto.
+- Histórico no navegador, com busca, filtro de capturas e exportação em HTML ou JSON.
+
+## Como instalar e executar
+
+### Pré-requisitos
+
+- Node.js 22.4 ou superior, com a API global `WebSocket` disponível, e npm.
+- Google Chrome ou Microsoft Edge instalado, ou outro Chromium informado por `CHROME_PATH`.
+- Acesso à internet para instalar as dependências e carregar páginas externas.
+
+A detecção automática do navegador procura caminhos de instalação do Windows. Em outros sistemas, informe o executável por `CHROME_PATH`.
+
+Na pasta do projeto, execute:
+
+```sh
 npm install
-```
-
-### Verificação
-
-```bash
-npm test
-npm run build
-```
-
-### Execução
-
-É necessário ter um Chrome/Chromium com uma porta de depuração CDP disponível para análises reais. Depois do build:
-
-```bash
 npm run dev
 ```
 
-O endpoint `POST /api/analyze` recebe `{ "url": "https://exemplo.com" }`. A resposta contém o snapshot renderizado e o relatório WCAG. `GET /health` verifica o servidor.
+Abra [http://127.0.0.1:8787](http://127.0.0.1:8787) no navegador.
 
-### Interface
+O comando compila o TypeScript e inicia o servidor local. Se não houver um navegador com CDP disponível na porta `9222`, a aplicação tenta iniciar Chrome ou Edge em segundo plano, sem janela, com um perfil temporário. Para encerrar o servidor, pressione `Ctrl+C` no terminal.
 
-A referência visual e a logo fornecidas estão na raiz do repositório. A interface em `src/ui` mantém o tema escuro, navegação por teclado, foco visível e estados explícitos para resultados reais, revisão humana e ausência de análises.
+### Configuração opcional no PowerShell
 
-### Limitações conhecidas
+Se o navegador não for encontrado, indique o caminho do executável:
 
-- A captura depende de um Chrome/Chromium local com CDP.
-- Classificação de imagens é contextual e conservadora; não substitui revisão humana.
-- Relatórios persistentes e reconhecimento visual local ainda são extensões futuras.
+```powershell
+$env:CHROME_PATH = 'C:\Program Files\Google\Chrome\Application\chrome.exe'
+npm run dev
+```
+
+Se a porta da aplicação estiver ocupada, escolha outra:
+
+```powershell
+$env:PORT = '8788'
+npm run dev
+```
+
+Nesse caso, acesse `http://127.0.0.1:8788`. A porta do navegador CDP continua sendo `9222`.
+
+## Como usar
+
+1. Na página **Início**, cole uma URL pública completa, como `https://example.com`, e clique em **Iniciar análise**.
+2. Em **Análises**, confira a URL, o estado da captura e os indicadores de violações, revisões humanas e verificações aprovadas.
+3. Use os filtros e a busca para localizar um problema. Abra a ocorrência para consultar evidências, elemento afetado e orientação de correção.
+4. Consulte a classificação das imagens e a seção de cobertura WCAG para identificar o que ainda exige avaliação manual.
+5. Baixe o relatório em **HTML** para leitura e compartilhamento ou em **JSON** para preservar os dados estruturados.
+6. Em **Relatórios**, busque análises anteriores, filtre capturas concluídas ou falhas e abra ou exporte um relatório salvo.
+7. Depois de corrigir a página, execute uma nova análise e confira os resultados.
+
+O histórico fica no armazenamento local do navegador usado para acessar a aplicação. Ele não é sincronizado entre dispositivos e pode ser perdido ao limpar os dados do navegador. Exporte os relatórios que deseja guardar.
+
+## Como interpretar os resultados
+
+| Resultado | O que significa |
+| --- | --- |
+| Violação | A regra encontrou evidência de um problema no elemento analisado. |
+| Revisão necessária | A captura não permite concluir; é preciso avaliar o contexto ou testar o comportamento. |
+| Aprovado | A verificação executada passou para aquela ocorrência. Não significa aprovação integral do critério ou da página. |
+| Não aplicável | A regra registrou que aquela verificação não se aplica à ocorrência. |
+
+O motor possui **14 regras em 13 critérios**, com cobertura parcial. Os **42 critérios restantes** recebem orientações para avaliação manual. Ter um critério no catálogo não significa que ele foi testado automaticamente. A ausência de ocorrências também não confirma que o critério é inaplicável.
+
+O guia [referencia-acessibility.html](referencia-acessibility.html) serve de referência para o catálogo. A base normativa é a [WCAG 2.2 do W3C](https://www.w3.org/TR/WCAG22/).
+
+## Limites da análise
+
+- A execução analisa somente a URL informada e o estado capturado; não percorre automaticamente outras páginas nem jornadas completas.
+- Interações como abrir um modal, navegar por teclado, validar um formulário e testar autenticação exigem avaliação adicional.
+- Nome acessível e finalidade de imagens são avaliados com os dados disponíveis no DOM; o contexto pode exigir revisão humana.
+- Estilos de foco em uma captura estática não comprovam a visibilidade do foco durante a navegação.
+- Páginas que exigem autenticação, bloqueiam a captura ou não carregam podem impedir a análise. Uma falha de captura não é um resultado de conformidade.
+- Endereços locais, redes privadas e outros destinos restritos são bloqueados pela política de segurança de URLs.
+- O projeto analisa conteúdo web; não audita aplicativos Android ou iOS nativos.
+
+Uma análise sem violações detectadas não certifica acessibilidade. Complete o diagnóstico com testes de teclado, leitores de tela, zoom e avaliação com pessoas com deficiência.
+
+## Desenvolvimento e verificação
+
+```sh
+npm run build
+npm test
+```
+
+`npm run build` compila o TypeScript para `dist/`. `npm test` executa o build e a suíte de testes automatizados em arquivos `.test.mjs`. Testes de navegador e avaliações manuais complementam essa suíte.
+
+| Pasta | Responsabilidade |
+| --- | --- |
+| `src/server` | Servidor HTTP, captura CDP e validação de URLs. |
+| `src/engine` | Regras de acessibilidade, imagens e catálogo de cobertura. |
+| `src/ui` | Páginas de início, análises e relatórios. |
+| `src/comparisons` | Sugestões de correção baseadas nos resultados. |
+| `src/reports` | Utilitários de histórico e exportação. |
+| `src/shared` | Contratos de dados compartilhados. |
+| `tests` | Testes automatizados e páginas de exemplo. |
+
+## API local
+
+`GET /health` verifica se o servidor está disponível.
+
+`POST /api/analyze` recebe um corpo JSON:
+
+```json
+{
+  "url": "https://example.com"
+}
+```
+
+Quando a captura é concluída, a resposta contém `snapshot`, `report` e `suggestions`. Quando a captura não permite análise, a resposta pode conter apenas o `snapshot`, com `captureState` e `captureMessage`. Confira esse estado antes de interpretar os resultados: uma resposta HTTP 200, sozinha, não indica que a auditoria foi executada.

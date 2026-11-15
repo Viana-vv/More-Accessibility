@@ -17,6 +17,10 @@ import { CATEGORIES, categoryFor, filterResults, summarizeCategories } from './f
   const modalTitle = document.querySelector('#modal-title');
   const modalPanel = document.querySelector('.modal-panel');
   let currentResults = [];
+  let resultQuery = '';
+  const dateLabel = value => { const date = new Date(value); return Number.isNaN(date.getTime()) ? 'Data não informada' : date.toLocaleString('pt-BR'); };
+  const totals = report => (report?.results || []).reduce((counts, item) => { counts[item.status] = (counts[item.status] || 0) + 1; return counts; }, {});
+  function metrics(target, entries) { target?.replaceChildren(...entries.map(([label, value, tone]) => { const card = make('article', `metric-card ${tone || ''}`); card.append(make('span', 'summary-label', label), make('strong', 'metric-value', String(value))); return card; })); }
   let activeStatus = 'all';
   let activeCategory = 'all';
   let lastFocusedElement;
@@ -50,17 +54,41 @@ import { CATEGORIES, categoryFor, filterResults, summarizeCategories } from './f
   function historyState() { try { return JSON.parse(localStorage.getItem('wcag-audit-history') || '{"validReports":[],"failedAudits":[]}'); } catch { return { validReports: [], failedAudits: [] }; } }
   function saveHistory(state) { localStorage.setItem('wcag-audit-history', JSON.stringify(state)); }
   function download(name, content, type) { const link = document.createElement('a'); link.href = URL.createObjectURL(new Blob([content], { type })); link.download = name; link.click(); setTimeout(() => URL.revokeObjectURL(link.href), 1000); }
+  function reportHtml(report) {
+    const rows = (report.results || []).filter(item => item.status === 'violation' || item.status === 'review');
+    return `<!doctype html><html lang="pt-BR"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Relatório de acessibilidade</title><style>body{font:16px/1.6 system-ui;max-width:960px;margin:40px auto;padding:0 24px;color:#202232}article,details{padding:20px;border:1px solid #aaa;border-radius:12px;margin:16px 0}pre{white-space:pre-wrap;overflow-wrap:anywhere}h1,h2{line-height:1.2}</style><main><h1>${escape(report.snapshot?.title || 'Relatório de acessibilidade')}</h1><p>${escape(report.target?.url)} · ${escape(dateLabel(report.generatedAt))}</p><p>Verificações parciais do motor. Os resultados não comprovam conformidade integral; avaliações manuais continuam necessárias.</p><h2>Ocorrências para tratar</h2>${rows.length ? rows.map(item => `<article><h3>${escape(item.criterion)} · ${escape(item.description)}</h3><p>${escape(statusLabels[item.status])}</p><p>Elemento: ${escape(item.selector || 'Não informado')}</p><p>${escape(item.remediation || '')}</p><pre>${escape(item.html || '')}</pre><ul>${(item.evidence || []).map(e => `<li>${escape(e.kind)}: ${escape(e.value)}</li>`).join('')}</ul></article>`).join('') : '<p>Nenhuma ocorrência registrada. Isso não significa conformidade integral.</p>'}<h2>Cobertura e avaliação manual</h2>${(report.coverage || []).map(item => `<details><summary>${escape(item.criterion)} · ${escape(item.title)} (${escape(item.level)})</summary><p>${item.mode === 'partial' ? 'Verificação parcial disponível' : 'Avaliação manual pendente'}</p><p>${escape(item.guidance)}</p></details>`).join('') || '<p>Cobertura não registrada neste relatório.</p>'}</main></html>`;
+  }
+  function exportReport(report, format) { download(`analise-wcag.${format}`, format === 'json' ? JSON.stringify(report, null, 2) : reportHtml(report), format === 'json' ? 'application/json' : 'text/html'); }
   function renderHistory() {
-    const section = document.querySelector('#relatorios'); if (!section) return;
-    let list = section.querySelector('#history-list'); if (!list) { list = make('div', 'history-list'); list.id = 'history-list'; section.append(list); }
-    let actions = section.querySelector('#history-actions'); if (!actions) { actions = make('div', 'report-actions'); actions.id = 'history-actions'; const json = make('button', 'secondary-button', 'Exportar histórico JSON'); json.type = 'button'; json.addEventListener('click', () => download('historico-wcag.json', JSON.stringify(historyState(), null, 2), 'application/json')); const html = make('button', 'secondary-button', 'Exportar histórico HTML'); html.type = 'button'; html.addEventListener('click', () => { const state = historyState(); const content = `<!doctype html><html lang="pt-BR"><meta charset="utf-8"><title>Histórico de análises</title><main><h1>Histórico de análises</h1>${[...(state.validReports || []).map((item) => `<article><h2>${escape(item.target.url)}</h2><p>${escape(item.generatedAt)}</p></article>`), ...(state.failedAudits || []).map((item) => `<article><h2>Falha</h2><p>${escape(item.message)}</p></article>`)].join('')}</main></html>`; download('historico-wcag.html', content, 'text/html'); }); actions.append(json, html); section.insertBefore(actions, list); }
-    const state = historyState(); list.replaceChildren(); const reports = state.validReports || []; const failures = state.failedAudits || [];
-    if (!reports.length && !failures.length) { list.append(make('p', 'empty-result', 'Nenhum relatório ou falha registrada.')); return; }
-    reports.forEach((report) => { const item = make('article', 'result-card'); item.append(make('div', '', `${report.target.url} — ${report.generatedAt}`)); const button = make('button', 'secondary-button', 'Abrir análise'); button.type = 'button'; button.addEventListener('click', () => { renderReport(report); window.location.hash = 'analises'; document.querySelector('#analysis-empty')?.setAttribute('hidden', ''); document.querySelector('#analysis-results')?.removeAttribute('hidden'); }); item.append(button); list.append(item); });
-    failures.forEach((failure) => { const item = make('article', 'result-card'); item.append(make('div', '', `Falha — ${failure.target?.url || 'URL não informada'} — ${failure.message}`)); list.append(item); });
+    const state = historyState(); const reports = state.validReports || []; const failures = state.failedAudits || [];
+    metrics(document.querySelector('#history-metrics'), [['Relatórios salvos', reports.length], ['Falhas de captura', failures.length, 'metric-warning'], ['URLs analisadas', new Set(reports.map(item => item.target?.url)).size]]);
+    const list = document.querySelector('#history-list'); list.replaceChildren();
+    const query = document.querySelector('#history-search').value.trim().toLocaleLowerCase();
+    const type = document.querySelector('#history-type').value;
+    const items = [...reports.map(report => ({ report, date: report.generatedAt })), ...failures.map(failure => ({ failure, date: failure.occurredAt }))].filter(item => {
+      if (type === 'reports' && !item.report || type === 'failures' && !item.failure) return false;
+      const data = item.report || item.failure;
+      return `${data.target?.url || ''} ${data.snapshot?.title || ''}`.toLocaleLowerCase().includes(query);
+    }).sort((a, b) => (Date.parse(b.date) || 0) - (Date.parse(a.date) || 0));
+    document.querySelector('#history-count').textContent = `${items.length} registro(s) encontrado(s)`;
+    if (!items.length) {
+      const empty = make('div', 'empty-state'); empty.append(make('h2', '', reports.length || failures.length ? 'Nenhum relatório corresponde à busca' : 'Seu histórico começa aqui'), make('p', '', reports.length || failures.length ? 'Tente outra URL ou altere o filtro.' : 'Analise uma página para consultar os resultados e exportar seu primeiro relatório.')); list.append(empty); return;
+    }
+    items.forEach(({ report, failure, date }) => {
+      const data = report || failure; const counts = totals(report); const card = make('article', 'history-card');
+      const head = make('div', 'history-card-heading');
+      const title = make('div', 'history-card-title'); title.append(make('h2', '', report?.snapshot?.title || (failure ? 'Captura não concluída' : 'Página analisada')), make('p', 'history-url', data.target?.url || 'URL não informada')); head.append(title, make('span', `status-chip ${failure ? 'status-warning' : 'status-pass'}`, failure ? 'Falha de captura' : 'Captura concluída')); card.append(head);
+      card.append(make('p', 'history-date', dateLabel(date)));
+      if (report) {
+        const facts = make('div', 'history-facts'); facts.append(make('span', 'fact-violation', `${counts.violation || 0} violações`), make('span', 'fact-review', `${counts.review || 0} revisões humanas`), make('span', '', report.coverage ? `${report.coverage.length} critérios no catálogo` : 'Cobertura não registrada')); card.append(facts);
+        const actions = make('div', 'report-actions'); const open = make('button', 'secondary-button', 'Ver análise'); open.type = 'button'; open.addEventListener('click', () => { renderReport(report); window.location.hash = 'analises'; document.querySelector('#analysis-empty').hidden = true; document.querySelector('#analysis-results').hidden = false; document.querySelector('#analyses-title').focus(); }); actions.append(open);
+        for (const format of ['html', 'json']) { const button = make('button', 'secondary-button', `Baixar ${format.toUpperCase()}`); button.type = 'button'; button.setAttribute('aria-label', `Baixar ${format.toUpperCase()} de ${data.target?.url}`); button.addEventListener('click', () => exportReport(report, format)); actions.append(button); } card.append(actions);
+      } else card.append(make('p', 'capture-alert', failure.message));
+      list.append(card);
+    });
   }
 
-  function filteredResults() { return filterResults(currentResults, { status: activeStatus, category: activeCategory }); }
+  function filteredResults() { return filterResults(currentResults, { status: activeStatus, category: activeCategory }).filter(item => `${item.criterion} ${item.description} ${item.selector || ''}`.toLocaleLowerCase().includes(resultQuery)); }
   function drawCategories() {
     const counts = summarizeCategories(currentResults);
     const icons = { [CATEGORIES.contrast]: 'Aa', [CATEGORIES.images]: '▧', [CATEGORIES.controls]: '◉', [CATEGORIES.links]: '↗', [CATEGORIES.forms]: '▤', [CATEGORIES.structure]: '≡', [CATEGORIES.other]: '•' };
@@ -105,7 +133,7 @@ import { CATEGORIES, categoryFor, filterResults, summarizeCategories } from './f
     const summary = details.querySelector('summary');
     const title = details.querySelector('.criterion-title');
     const badge = details.querySelector('.criterion-status');
-    title.textContent = `${text(item.criterion)} · ${text(item.ruleId)}`;
+    title.textContent = `${text(item.criterion)} · ${text(item.description, item.ruleId)}`;
     badge.textContent = captureBlocked ? 'Sem resultado' : statusLabels[item.status] || text(item.status);
     badge.classList.add(captureBlocked ? 'status-neutral' : `status-${item.status || 'review'}`);
     summary.addEventListener('click', (event) => { event.preventDefault(); openModal(item, summary); });
@@ -154,22 +182,52 @@ import { CATEGORIES, categoryFor, filterResults, summarizeCategories } from './f
     card.append(content); return card;
   }
 
+  function renderCoverage(report, blocked) {
+    let section = document.querySelector('#coverage-section');
+    if (!section) {
+      section = make('section', 'report-section'); section.id = 'coverage-section';
+      section.setAttribute('aria-labelledby', 'coverage-heading');
+      document.querySelector('#analysis-results').append(section);
+    }
+    section.replaceChildren();
+    const heading = make('h2', '', 'Cobertura WCAG 2.2 A/AA'); heading.id = 'coverage-heading'; section.append(heading);
+    if (!report.coverage) { section.append(make('p', '', 'Este relatório antigo não registra a cobertura. Execute uma nova análise.')); return; }
+    const partial = report.coverage.filter(item => item.mode === 'partial').length;
+    section.append(make('p', '', blocked ? 'Captura não concluída: nenhum critério foi avaliado.' : `${report.coverage.length} critérios no catálogo: ${partial} com verificações parciais e ${report.coverage.length - partial} com avaliação manual. Isso não representa percentual de conformidade.`));
+    section.append(make('p', '', 'Aprovações se referem somente à verificação executada. Critérios manuais continuam pendentes, mesmo quando a análise não encontra violações.'));
+    for (const principle of ['1', '2', '3', '4']) {
+      const names = { '1': 'Perceptível', '2': 'Operável', '3': 'Compreensível', '4': 'Robusto' };
+      const group = make('details', 'result-card'); group.append(make('summary', '', names[principle]));
+      const list = make('ul', 'evidence-list');
+      for (const item of report.coverage.filter(entry => entry.criterion.startsWith(principle + '.'))) {
+        const li = make('li');
+        const state = blocked ? 'Não avaliado' : item.evaluation === 'evaluated' ? 'Verificação parcial executada' : item.evaluation === 'no-observations' ? 'Sem ocorrências observáveis; aplicabilidade não confirmada' : 'Avaliação manual pendente';
+        li.append(make('strong', '', `${item.criterion} · ${item.title} (${item.level})`), make('p', '', state), make('p', '', item.guidance)); list.append(li);
+      }
+      group.append(list); section.append(group);
+    }
+  }
+
   function renderReport(report, suggestions = []) {
     const snapshot = report?.snapshot || {};
     const captureState = report?.captureState || snapshot.captureState || 'captured';
     const captureBlocked = captureState !== 'captured';
     const results = captureBlocked ? [] : (report?.results || []);
+    renderCoverage(report, captureBlocked);
     lastReport = report;
     currentSuggestions = suggestions.length ? suggestions : (report.suggestions || report._suggestions || []);
     currentResults = results.filter((item) => item.status === 'violation' || item.status === 'review');
     activeStatus = 'all';
     activeCategory = 'all';
+    resultQuery = ''; document.querySelector('#result-search').value = '';
+    document.querySelectorAll('.filter-button').forEach(button => { const selected = button.dataset.filter === 'all'; button.classList.toggle('is-active', selected); button.setAttribute('aria-pressed', String(selected)); });
     const images = captureBlocked ? [] : (snapshot.images || []);
     const counts = results.reduce((acc, item) => { acc[item.status] = (acc[item.status] || 0) + 1; return acc; }, {});
+    metrics(document.querySelector('#analysis-metrics'), [['Violações encontradas', captureBlocked ? '—' : counts.violation || 0, 'metric-danger'], ['Revisões humanas', captureBlocked ? '—' : counts.review || 0, 'metric-warning'], ['Verificações aprovadas', captureBlocked ? '—' : counts.pass || 0, 'metric-success'], ['Critérios com regras parciais', captureBlocked ? '—' : report.coverage?.filter(item => item.mode === 'partial').length ?? '—']]);
     resultUrl.textContent = text(report?.target?.url);
     resultStatus.textContent = captureLabels[captureState] || 'Estado da captura';
     resultStatus.className = `status-chip ${captureBlocked ? 'status-warning' : 'status-pass'}`;
-    captureContext.textContent = captureBlocked ? 'Nenhum resultado WCAG foi atribuído.' : `Documento capturado: “${text(snapshot.title, 'Título não informado')}”.`;
+    captureContext.textContent = captureBlocked ? 'Nenhum resultado WCAG foi atribuído.' : `“${text(snapshot.title, 'Título não informado')}” · ${dateLabel(report.generatedAt)}. Resultados referentes ao estado capturado.`;
     captureAlert.hidden = !captureBlocked;
     captureAlert.textContent = captureBlocked ? `${captureLabels[captureState] || 'Captura não concluída'}: ${text(report?.captureMessage || snapshot.captureMessage, 'Não foi possível obter o conteúdo analisável.')} Nenhum resultado WCAG foi atribuído.` : '';
     document.querySelector('#audit-summary').textContent = captureBlocked ? 'Auditoria não executada porque a captura não foi concluída.' : `${counts.violation || 0} violação(ões), ${counts.review || 0} revisão(ões), ${counts.pass || 0} aprovação(ões) e ${counts['not-applicable'] || 0} não aplicável(is).`;
@@ -181,6 +239,13 @@ import { CATEGORIES, categoryFor, filterResults, summarizeCategories } from './f
     imageResults.replaceChildren(...(images.length ? images.map(renderImage) : [make('p', 'empty-result', captureBlocked ? 'Sem imagens: a captura não foi concluída.' : 'Nenhuma imagem foi encontrada.') ]));
   }
 
+  document.querySelector('#result-search').addEventListener('input', event => { resultQuery = event.target.value.trim().toLocaleLowerCase(); drawResults(); });
+  document.querySelector('#history-search').addEventListener('input', renderHistory);
+  document.querySelector('#history-type').addEventListener('change', renderHistory);
+  document.querySelector('#export-current-json').addEventListener('click', () => { if (lastReport) exportReport(lastReport, 'json'); });
+  document.querySelector('#export-current-html').addEventListener('click', () => { if (lastReport) exportReport(lastReport, 'html'); });
+  document.querySelector('#export-history-json').addEventListener('click', () => download('historico-wcag.json', JSON.stringify(historyState(), null, 2), 'application/json'));
+  document.querySelector('#export-history-html').addEventListener('click', () => { const state = historyState(); download('historico-wcag.html', `<!doctype html><html lang="pt-BR"><meta charset="utf-8"><title>Histórico de acessibilidade</title><main><h1>Histórico de acessibilidade</h1>${(state.validReports || []).map(report => `<article><h2>${escape(report.snapshot?.title || report.target?.url)}</h2><p>${escape(report.target?.url)} · ${escape(dateLabel(report.generatedAt))}</p><p>${totals(report).violation || 0} violações; ${totals(report).review || 0} revisões humanas.</p></article>`).join('')}<h2>Falhas de captura</h2>${(state.failedAudits || []).map(item => `<p>${escape(item.target?.url)}: ${escape(item.message)}</p>`).join('')}</main></html>`, 'text/html'); });
   window.addEventListener('hashchange', route);
   document.querySelectorAll('.filter-button').forEach((button) => button.addEventListener('click', () => { activeStatus = button.dataset.filter || 'all'; document.querySelectorAll('.filter-button').forEach((item) => { item.classList.toggle('is-active', item === button); item.setAttribute('aria-pressed', String(item === button)); }); drawResults(); }));
   document.querySelector('#modal-close')?.addEventListener('click', closeModal);

@@ -1,5 +1,6 @@
 import type { AuditReport, RenderedPageSnapshot } from '../shared/contracts.js';
 import { collectImageAnalyses } from './images.js';
+import { buildCoverage } from './coverage.js';
 import { rules } from './rules.js';
 import type { RuleContext, WcagRule } from './types.js';
 
@@ -13,5 +14,5 @@ export function auditSnapshot(snapshot: RenderedPageSnapshot, selectedRules: Wca
   const images = snapshot.elements.length ? collectImageAnalyses(snapshot.elements) : snapshot.images;
   const context: RuleContext = { snapshot: { ...snapshot, images }, elements: snapshot.elements, images };
   const results = captureState === 'captured' ? selectedRules.flatMap((rule) => rule.evaluate(context)) : [];
-  return { target: { url: snapshot.url }, snapshot: context.snapshot, results, generatedAt: new Date().toISOString(), captureState, ...(snapshot.captureMessage === undefined ? {} : { captureMessage: snapshot.captureMessage }) };
+  return { coverage: buildCoverage(selectedRules, results, captureState === 'captured'), target: { url: snapshot.url }, snapshot: context.snapshot, results, generatedAt: new Date().toISOString(), captureState, ...(snapshot.captureMessage === undefined ? {} : { captureMessage: snapshot.captureMessage }) };
 }

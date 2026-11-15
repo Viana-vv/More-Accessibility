@@ -1,0 +1,13 @@
+{
+  "contrastFindings": [],
+  "checks": [
+    "keyboard navigation",
+    "skip link",
+    "dialog focus return",
+    "AX names and table headers",
+    "320px reflow",
+    "text spacing",
+    "quota error fallback",
+    "disk reload"
+  ]
+}

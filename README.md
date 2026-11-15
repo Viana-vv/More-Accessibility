@@ -4,6 +4,28 @@ O More-Accessibility é uma aplicação local para encontrar barreiras de acessi
 
 Os resultados mostram o elemento afetado, as evidências encontradas, o critério relacionado e uma orientação de melhoria. A interface também distingue problemas detectados de situações que precisam de avaliação humana.
 
+## Conheça a interface
+
+### Início
+
+Informe a URL da página para começar a análise.
+
+![Tela inicial do More-Accessibility, com menu lateral, campo de URL e botão Iniciar análise.](docs/images/inicio.png)
+
+### Análises
+
+Consulte o histórico, busque uma URL e abra o relatório de uma análise.
+
+![Histórico de análises em tabela, com URL, data, quantidade de problemas, revisões e ação para abrir o relatório.](docs/images/analises.png)
+
+### Relatórios
+
+Veja os indicadores, filtre as ocorrências e consulte as evidências e orientações de correção.
+
+![Relatório de acessibilidade com indicadores de violações e revisões humanas, filtros e lista de ocorrências por critério WCAG.](docs/images/relatorio.png)
+
+As capturas de análises e relatórios usam dados de exemplo para demonstrar a interface.
+
 ## Por que usar
 
 Uma página pode parecer correta visualmente e ainda apresentar dificuldades para quem usa teclado, leitor de tela, ampliação de texto ou comandos de voz. O projeto ajuda quem desenvolve, testa ou mantém interfaces a identificar essas barreiras e organizar o trabalho de correção.
@@ -19,7 +41,7 @@ O motor é próprio, com captura via Chrome DevTools Protocol (CDP), sem axe-cor
 - Resultados com evidências, impacto e orientações de correção; exemplos de código quando disponíveis.
 - Busca por critério, descrição ou elemento, com filtros de categoria e revisão humana.
 - Catálogo dos 55 critérios WCAG 2.2 A/AA, organizado em Perceptível, Operável, Compreensível e Robusto.
-- Histórico no navegador, com busca, filtro de capturas e exportação em HTML ou JSON.
+- Histórico em arquivo local, com busca, filtro de capturas e exportação em HTML ou JSON.
 
 ## Como instalar e executar
 
@@ -63,14 +85,14 @@ Nesse caso, acesse `http://127.0.0.1:8788`. A porta do navegador CDP continua se
 ## Como usar
 
 1. Na página **Início**, cole uma URL pública completa, como `https://example.com`, e clique em **Iniciar análise**.
-2. Em **Análises**, confira a URL, o estado da captura e os indicadores de violações, revisões humanas e verificações aprovadas.
+2. Em **Relatórios**, confira a URL, o estado da captura e os indicadores de violações, revisões humanas e verificações aprovadas.
 3. Use os filtros e a busca para localizar um problema. Abra a ocorrência para consultar evidências, elemento afetado e orientação de correção.
 4. Consulte a classificação das imagens e a seção de cobertura WCAG para identificar o que ainda exige avaliação manual.
 5. Baixe o relatório em **HTML** para leitura e compartilhamento ou em **JSON** para preservar os dados estruturados.
-6. Em **Relatórios**, busque análises anteriores, filtre capturas concluídas ou falhas e abra ou exporte um relatório salvo.
+6. Em **Análises**, busque análises anteriores, filtre capturas concluídas ou falhas e abra ou exporte um relatório salvo.
 7. Depois de corrigir a página, execute uma nova análise e confira os resultados.
 
-O histórico fica no armazenamento local do navegador usado para acessar a aplicação. Ele não é sincronizado entre dispositivos e pode ser perdido ao limpar os dados do navegador. Exporte os relatórios que deseja guardar.
+O histórico é salvo pelo servidor em `data/audit-history.json`, no computador onde o projeto é executado. Ele continua disponível após reiniciar a aplicação e não depende da cota de `localStorage` do navegador. O histórico antigo do navegador é importado automaticamente e só é removido de lá depois da confirmação de gravação em disco. Não há sincronização entre computadores; faça backup do arquivo ou exporte os relatórios. Se o disco não permitir gravar, a análise continua disponível na sessão com um aviso para exportar uma cópia.
 
 ## Como interpretar os resultados
 
@@ -120,6 +142,8 @@ npm test
 
 `GET /health` verifica se o servidor está disponível.
 
+`GET /api/history` consulta o histórico em disco; `POST /api/history` adiciona registros sem substituir os existentes.
+
 `POST /api/analyze` recebe um corpo JSON:
 
 ```json
@@ -129,3 +153,15 @@ npm test
 ```
 
 Quando a captura é concluída, a resposta contém `snapshot`, `report` e `suggestions`. Quando a captura não permite análise, a resposta pode conter apenas o `snapshot`, com `captureState` e `captureMessage`. Confira esse estado antes de interpretar os resultados: uma resposta HTTP 200, sozinha, não indica que a auditoria foi executada.
+
+## Referência visual e ícones
+
+A Home preserva o visual do arquivo `Mockup de Analisador de Acessibilidade WCAG 2.2.png`. As páginas de Análises e Relatórios recebem adaptações para facilitar a leitura: texto maior, superfícies brancas, ações em roxo escuro e menos decoração. **Análises** reúne o histórico em tabela; **Relatórios** apresenta o diagnóstico selecionado. Em celulares, o menu passa para o topo e o histórico se adapta a cartões.
+
+Os ícones usados na navegação e em ações pontuais são do [Regen Icons](https://github.com/kazdenc/regen-icons), incluídos localmente em `src/ui/icons`, sob a licença MIT preservada nessa pasta. Não há dependência de CDN para carregá-los.
+
+## Acessibilidade da própria interface
+
+A plataforma também adota WCAG 2.2 A/AA como objetivo: navegação por teclado, foco visível, rótulos, mensagens de status, contraste e adaptação a telas estreitas. Consulte as medidas implementadas, a verificação de navegador e as avaliações manuais pendentes em [Acessibilidade da plataforma](docs/accessibility.md).
+
+Com CDP disponível na porta 9222, execute `npm run test:browser` para verificar os fluxos da interface em um ambiente isolado, incluindo a simulação de cota esgotada no navegador.

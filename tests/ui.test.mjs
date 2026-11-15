@@ -29,7 +29,7 @@ test('interface inclui foco visível e layout responsivo', () => {
 test('interface prevê detalhe por ocorrência, comparação e cópia', async () => {
   const app = await readFile(resolve(root, 'src/ui/app.js'), 'utf8');
   const resultsCss = await readFile(resolve(root, 'src/ui/results.css'), 'utf8');
-  assert.match(html, /<details class="criterion-item">/);
+  assert.match(html, /class="occurrence-trigger" aria-haspopup="dialog"/);
   assert.match(app, /occurrenceId/);
   assert.match(app, /correctedHtml/);
   assert.match(app, /navigator\.clipboard\.writeText/);

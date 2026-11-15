@@ -34,7 +34,7 @@ async function ensureChrome(): Promise<ChildProcess | undefined> {
 }
 
 const chrome = await ensureChrome();
-const running = await startLocalServer({ port: Number(process.env.PORT ?? 8787), staticRoot: 'src/ui', logoPath: 'Logo de olho estilizado em janela roxa.png' });
+const running = await startLocalServer({ historyFile: path.resolve('data/audit-history.json'), port: Number(process.env.PORT ?? 8787), staticRoot: 'src/ui', logoPath: 'Logo de olho estilizado em janela roxa.png' });
 console.log(`Servidor local em ${running.url}`);
 
 const shutdown = async () => {

@@ -1,4 +1,5 @@
 import http from 'node:http';
+import { FileHistoryStore, parseHistory } from './history-store.js';
 import type { Server } from 'node:http';
 import { readFile } from 'node:fs/promises';
 import pathUtil from 'node:path';
@@ -8,7 +9,7 @@ import { generateCorrectionSuggestions } from '../comparisons/suggestions.js';
 import { captureRenderedPage, CaptureError, type CdpSnapshotOptions } from './cdp.js';
 import { UrlPolicyError, validateExternalUrl } from './url-policy.js';
 
-export interface ServerOptions extends CdpSnapshotOptions { host?: string; port?: number; fixture?: RenderedPageSnapshot | (() => RenderedPageSnapshot | Promise<RenderedPageSnapshot>); maxBodyBytes?: number; staticRoot?: string; logoPath?: string; }
+export interface ServerOptions extends CdpSnapshotOptions { historyFile?: string; host?: string; port?: number; fixture?: RenderedPageSnapshot | (() => RenderedPageSnapshot | Promise<RenderedPageSnapshot>); maxBodyBytes?: number; staticRoot?: string; logoPath?: string; }
 export interface RunningServer { server: Server; url: string; close: () => Promise<void>; }
 
 function json(response: http.ServerResponse, status: number, body: unknown): void { response.writeHead(status, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' }); response.end(JSON.stringify(body)); }
@@ -20,6 +21,7 @@ async function body(request: http.IncomingMessage, maxBytes: number): Promise<st
 
 export function createLocalServer(options: ServerOptions = {}): Server {
   const maxBytes = options.maxBodyBytes ?? 16384;
+  const history = options.historyFile ? new FileHistoryStore(options.historyFile) : undefined;
   return http.createServer(async (request, response) => {
     try {
       const path = new URL(request.url ?? '/', 'http://localhost').pathname;
@@ -30,11 +32,26 @@ export function createLocalServer(options: ServerOptions = {}): Server {
         if (path !== '/logo.png' && !filePath.startsWith(`${rootPath}${pathUtil.sep}`)) return json(response, 403, { error: 'Recurso bloqueado.' });
         try {
           const content = await readFile(filePath);
-          const types: Record<string, string> = { '.html': 'text/html; charset=utf-8', '.css': 'text/css; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.png': 'image/png' };
+          const types: Record<string, string> = { '.html': 'text/html; charset=utf-8', '.css': 'text/css; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.png': 'image/png', '.svg': 'image/svg+xml' };
           response.writeHead(200, { 'content-type': types[pathUtil.extname(filePath)] ?? 'application/octet-stream', 'cache-control': 'no-store' });
           response.end(content);
           return;
         } catch { return json(response, 404, { error: 'Recurso não encontrado.' }); }
+      }
+      if (path === '/api/history' && (request.method === 'GET' || request.method === 'POST')) {
+        if (!history) return json(response, 503, { error: 'Armazenamento do histórico não configurado.' });
+        if (request.method === 'GET') {
+          try { return json(response, 200, await history.list()); }
+          catch { return json(response, 503, { error: 'Não foi possível ler o histórico local. O arquivo foi preservado.' }); }
+        }
+        const origin = request.headers.origin;
+        if (request.headers['sec-fetch-site'] === 'cross-site' || (origin && origin !== `http://${request.headers.host}`)) return json(response, 403, { error: 'Origem não permitida.' });
+        if (!request.headers['content-type']?.startsWith('application/json')) return json(response, 415, { error: 'Envie JSON.' });
+        let incoming;
+        try { incoming = parseHistory(JSON.parse(await body(request, 64 * 1024 * 1024))); }
+        catch { return json(response, 400, { error: 'Histórico inválido ou requisição maior que 64 MB.' }); }
+        try { await history.merge(incoming); return json(response, 200, { saved: true }); }
+        catch { return json(response, 503, { error: 'Não foi possível salvar o histórico em disco. Os dados existentes foram preservados.' }); }
       }
       if (request.method === 'GET' && path === '/health') return json(response, 200, { ok: true });
       if (request.method !== 'POST' || path !== '/api/analyze') return json(response, 404, { error: 'Rota não encontrada.' });

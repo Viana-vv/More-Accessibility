@@ -1,4 +1,5 @@
-import { CATEGORIES, categoryFor, filterResults, summarizeCategories } from './filter-model.js';
+import { HistoryClient } from './history-client.js';
+import { filterResults, summarizeCategories } from './filter-model.js';
 
 (() => {
   const links = [...document.querySelectorAll('[data-view]')];
@@ -17,6 +18,9 @@ import { CATEGORIES, categoryFor, filterResults, summarizeCategories } from './f
   const modalTitle = document.querySelector('#modal-title');
   const modalPanel = document.querySelector('.modal-panel');
   let currentResults = [];
+  let analyzing = false;
+  document.querySelector('#main-content').tabIndex = -1;
+  document.querySelector('.skip-link').addEventListener('click', event => { event.preventDefault(); document.querySelector('#main-content').focus(); });
   let resultQuery = '';
   const dateLabel = value => { const date = new Date(value); return Number.isNaN(date.getTime()) ? 'Data não informada' : date.toLocaleString('pt-BR'); };
   const totals = report => (report?.results || []).reduce((counts, item) => { counts[item.status] = (counts[item.status] || 0) + 1; return counts; }, {});
@@ -42,6 +46,8 @@ import { CATEGORIES, categoryFor, filterResults, summarizeCategories } from './f
   const text = (value, fallback = 'Não informado') => value === undefined || value === null || value === '' ? fallback : String(value);
   const make = (tag, className, content = '') => { const element = document.createElement(tag); if (className) element.className = className; if (content) element.textContent = content; return element; };
 
+  function icon(name) { const node = document.createElementNS('http://www.w3.org/2000/svg', 'svg'); node.setAttribute('class', 'regen-icon'); node.setAttribute('aria-hidden', 'true'); node.setAttribute('focusable', 'false'); const use = document.createElementNS('http://www.w3.org/2000/svg', 'use'); use.setAttribute('href', `/icons/sprite.svg#${name}`); node.append(use); return node; }
+
   function showView(name) {
     const target = links.find((link) => link.dataset.view === name) ?? links[0];
     const viewId = target?.getAttribute('href')?.slice(1);
@@ -49,10 +55,26 @@ import { CATEGORIES, categoryFor, filterResults, summarizeCategories } from './f
     views.forEach((view) => { view.hidden = view.id !== viewId; });
   }
 
-  function route() { const hash = window.location.hash.slice(1); showView(hash === 'analises' ? 'analyses' : hash === 'relatorios' ? 'reports' : 'home'); if (hash === 'relatorios') renderHistory(); if (hash === 'analises' && !lastReport) { const saved = historyState().validReports?.[0]; if (saved) { lastReport = saved; document.querySelector('#analysis-empty')?.setAttribute('hidden', ''); document.querySelector('#analysis-results')?.removeAttribute('hidden'); renderReport(saved); } } }
+  function route({ focus = false } = {}) {
+    const hash = window.location.hash.slice(1);
+    if (hash && !['inicio', 'analises', 'relatorios'].includes(hash)) return;
+    const viewId = hash || 'inicio';
+    showView(viewId === 'analises' ? 'analyses' : viewId === 'relatorios' ? 'reports' : 'home');
+    if (viewId === 'analises') renderHistory();
+    if (viewId === 'relatorios' && !lastReport) {
+      const saved = historyState().validReports?.[0];
+      if (saved) { document.querySelector('#analysis-empty').hidden = true; document.querySelector('#analysis-results').hidden = false; renderReport(saved); }
+    }
+    const heading = document.querySelector(`#${viewId} h1`);
+    document.title = `${heading.textContent} | More-Accessibility`;
+    if (focus) heading.focus();
+  }
 
-  function historyState() { try { return JSON.parse(localStorage.getItem('wcag-audit-history') || '{"validReports":[],"failedAudits":[]}'); } catch { return { validReports: [], failedAudits: [] }; } }
-  function saveHistory(state) { localStorage.setItem('wcag-audit-history', JSON.stringify(state)); }
+  // Migrate legacy localStorage entries; all new writes go to the local server.
+  const historyClient = new HistoryClient();
+  function historyState() { return historyClient.snapshot(); }
+  function historyNotice() { document.querySelector('#history-storage-status').textContent = historyClient.message; }
+  async function saveHistory(batch) { const saved = await historyClient.append(batch); historyNotice(); return saved; }
   function download(name, content, type) { const link = document.createElement('a'); link.href = URL.createObjectURL(new Blob([content], { type })); link.download = name; link.click(); setTimeout(() => URL.revokeObjectURL(link.href), 1000); }
   function reportHtml(report) {
     const rows = (report.results || []).filter(item => item.status === 'violation' || item.status === 'review');
@@ -74,30 +96,33 @@ import { CATEGORIES, categoryFor, filterResults, summarizeCategories } from './f
     if (!items.length) {
       const empty = make('div', 'empty-state'); empty.append(make('h2', '', reports.length || failures.length ? 'Nenhum relatório corresponde à busca' : 'Seu histórico começa aqui'), make('p', '', reports.length || failures.length ? 'Tente outra URL ou altere o filtro.' : 'Analise uma página para consultar os resultados e exportar seu primeiro relatório.')); list.append(empty); return;
     }
+    const table = make('table', 'history-table'); table.setAttribute('role', 'table');
+    const caption = make('caption', 'sr-only', 'Histórico das análises realizadas, com problemas e revisões pendentes'); table.append(caption);
+    const thead = make('thead'); thead.setAttribute('role', 'rowgroup'); const header = make('tr'); header.setAttribute('role', 'row');
+    for (const label of ['URL', 'Data', 'Problemas', 'Revisão', 'Ações']) { const th = make('th', '', label); th.scope = 'col'; th.setAttribute('role', 'columnheader'); header.append(th); } thead.append(header); table.append(thead);
+    const tbody = make('tbody'); tbody.setAttribute('role', 'rowgroup');
     items.forEach(({ report, failure, date }) => {
-      const data = report || failure; const counts = totals(report); const card = make('article', 'history-card');
-      const head = make('div', 'history-card-heading');
-      const title = make('div', 'history-card-title'); title.append(make('h2', '', report?.snapshot?.title || (failure ? 'Captura não concluída' : 'Página analisada')), make('p', 'history-url', data.target?.url || 'URL não informada')); head.append(title, make('span', `status-chip ${failure ? 'status-warning' : 'status-pass'}`, failure ? 'Falha de captura' : 'Captura concluída')); card.append(head);
-      card.append(make('p', 'history-date', dateLabel(date)));
-      if (report) {
-        const facts = make('div', 'history-facts'); facts.append(make('span', 'fact-violation', `${counts.violation || 0} violações`), make('span', 'fact-review', `${counts.review || 0} revisões humanas`), make('span', '', report.coverage ? `${report.coverage.length} critérios no catálogo` : 'Cobertura não registrada')); card.append(facts);
-        const actions = make('div', 'report-actions'); const open = make('button', 'secondary-button', 'Ver análise'); open.type = 'button'; open.addEventListener('click', () => { renderReport(report); window.location.hash = 'analises'; document.querySelector('#analysis-empty').hidden = true; document.querySelector('#analysis-results').hidden = false; document.querySelector('#analyses-title').focus(); }); actions.append(open);
-        for (const format of ['html', 'json']) { const button = make('button', 'secondary-button', `Baixar ${format.toUpperCase()}`); button.type = 'button'; button.setAttribute('aria-label', `Baixar ${format.toUpperCase()} de ${data.target?.url}`); button.addEventListener('click', () => exportReport(report, format)); actions.append(button); } card.append(actions);
-      } else card.append(make('p', 'capture-alert', failure.message));
-      list.append(card);
-    });
+      const data = report || failure; const counts = totals(report); const row = make('tr', 'history-row'); row.setAttribute('role', 'row');
+      const url = make('td', 'history-url'); url.dataset.label = 'URL'; url.append(make('span', '', data.target?.url || 'URL não informada')); if (failure) url.append(make('small', 'failure-note', failure.message));
+      const when = make('td', 'history-date', dateLabel(date)); when.dataset.label = 'Data'; row.append(url, when);
+      for (const [label, count, tone] of [['Problemas', counts.violation || 0, 'status-violation'], ['Revisão', counts.review || 0, 'status-review']]) { const cell = make('td', 'history-number'); cell.dataset.label = label; cell.append(make('span', `status-chip ${failure ? 'status-neutral' : tone}`, failure ? '—' : String(count))); row.append(cell); }
+      const actions = make('td', 'history-row-actions'); actions.dataset.label = 'Ações';
+      if (report) { const open = make('button', 'table-action'); open.type = 'button'; open.title = 'Ver relatório'; open.setAttribute('aria-label', `Ver relatório de ${data.target?.url}`); open.append(icon('eye'), make('span', '', 'Abrir relatório')); open.addEventListener('click', () => { renderReport(report); window.location.hash = 'relatorios'; document.querySelector('#analysis-empty').hidden = true; document.querySelector('#analysis-results').hidden = false; document.querySelector('#analyses-title').focus(); }); actions.append(open); }
+      else actions.append(make('span', 'failure-label', 'Falha de captura'));
+      row.append(actions); row.querySelectorAll('td').forEach(cell => cell.setAttribute('role', 'cell')); tbody.append(row);
+    }); table.append(tbody); list.append(table);
+
   }
 
   function filteredResults() { return filterResults(currentResults, { status: activeStatus, category: activeCategory }).filter(item => `${item.criterion} ${item.description} ${item.selector || ''}`.toLocaleLowerCase().includes(resultQuery)); }
   function drawCategories() {
     const counts = summarizeCategories(currentResults);
-    const icons = { [CATEGORIES.contrast]: 'Aa', [CATEGORIES.images]: '▧', [CATEGORIES.controls]: '◉', [CATEGORIES.links]: '↗', [CATEGORIES.forms]: '▤', [CATEGORIES.structure]: '≡', [CATEGORIES.other]: '•' };
-    categoryList.replaceChildren(...Object.entries(counts).map(([name, count]) => { const button = make('button', 'category-button'); button.type = 'button'; button.dataset.category = name; button.setAttribute('aria-pressed', String(activeCategory === name)); button.append(make('span', 'category-icon', icons[name] || '•'), make('span', 'category-label', name), make('span', 'category-count', String(count.total))); button.addEventListener('click', () => { activeCategory = activeCategory === name ? 'all' : name; drawCategories(); drawResults(); }); return button; }));
+    categoryList.replaceChildren(...Object.entries(counts).map(([name, count]) => { const button = make('button', 'category-button'); button.type = 'button'; button.dataset.category = name; button.setAttribute('aria-pressed', String(activeCategory === name)); button.append(make('span', 'category-label', name), make('span', 'category-count', String(count.total))); button.addEventListener('click', () => { activeCategory = activeCategory === name ? 'all' : name; drawCategories(); drawResults(); }); return button; }));
   }
   function drawResults() { const results = filteredResults(); document.querySelector('#criteria-count').textContent = `${results.length} ocorrência(s)`; ruleResults.replaceChildren(...(results.length ? results.map((item) => renderOccurrence(item, false)) : [make('p', 'empty-result', 'Nenhum problema corresponde ao filtro selecionado.')])); }
 
-  function openModal(item, opener) { lastFocusedElement = opener || document.activeElement; modalTitle.textContent = `${text(item.criterion)} · ${text(item.ruleId)}`; const details = renderOccurrence(item, false); details.open = true; modalContent.replaceChildren(details.querySelector('.criterion-body').cloneNode(true)); modal.hidden = false; modalPanel.focus(); }
-  function closeModal() { modal.hidden = true; modalContent.replaceChildren(); lastFocusedElement?.focus(); }
+  function openModal(item, opener) { lastFocusedElement = opener || document.activeElement; modalTitle.textContent = `${text(item.criterion)} · ${text(item.ruleId)}`; const details = renderOccurrence(item, false); const body = details.querySelector('.criterion-body'); body.hidden = false; modalContent.replaceChildren(body); document.querySelector('#modal-status').textContent = ''; modal.hidden = false; document.querySelector('main').inert = true; document.querySelector('.topbar').inert = true; modalPanel.focus(); }
+  function closeModal() { modal.hidden = true; document.querySelector('main').inert = false; document.querySelector('.topbar').inert = false; modalContent.replaceChildren(); lastFocusedElement?.focus(); }
 
   function codeBlock(label, value, language = 'html') {
     const wrapper = make('div', 'code-block');
@@ -106,10 +131,10 @@ import { CATEGORIES, categoryFor, filterResults, summarizeCategories } from './f
     if (value) {
       const button = make('button', 'copy-button', 'Copiar');
       button.type = 'button';
-      button.dataset.copy = value;
+      button.dataset.copy = value; button.setAttribute('aria-label', `Copiar ${label}`);
       button.addEventListener('click', async () => {
-        try { await navigator.clipboard.writeText(value); button.textContent = 'Copiado'; setTimeout(() => { button.textContent = 'Copiar'; }, 1400); }
-        catch { button.textContent = 'Cópia indisponível'; }
+        try { await navigator.clipboard.writeText(value); button.textContent = 'Copiado'; document.querySelector('#modal-status').textContent = `${label} copiado.`; setTimeout(() => { button.textContent = 'Copiar'; }, 1400); }
+        catch { button.textContent = 'Cópia indisponível'; document.querySelector('#modal-status').textContent = 'Não foi possível copiar. Você pode selecionar o código manualmente.'; }
       });
       header.append(button);
     }
@@ -130,10 +155,12 @@ import { CATEGORIES, categoryFor, filterResults, summarizeCategories } from './f
   function renderOccurrence(item, captureBlocked) {
     const template = document.querySelector('#rule-template');
     const details = template.content.firstElementChild.cloneNode(true);
-    const summary = details.querySelector('summary');
+    const summary = details.querySelector('.occurrence-trigger');
     const title = details.querySelector('.criterion-title');
     const badge = details.querySelector('.criterion-status');
-    title.textContent = `${text(item.criterion)} · ${text(item.description, item.ruleId)}`;
+    title.textContent = text(item.description, item.ruleId);
+    details.classList.add(`occurrence-${item.status}`);
+    const criterion = make('span', 'criterion-code', `WCAG ${text(item.criterion)}`); summary.append(criterion, icon('chevron-right'));
     badge.textContent = captureBlocked ? 'Sem resultado' : statusLabels[item.status] || text(item.status);
     badge.classList.add(captureBlocked ? 'status-neutral' : `status-${item.status || 'review'}`);
     summary.addEventListener('click', (event) => { event.preventDefault(); openModal(item, summary); });
@@ -162,7 +189,7 @@ import { CATEGORIES, categoryFor, filterResults, summarizeCategories } from './f
       else columns.append(make('p', 'technical-guidance', item.remediation || 'Correção automática não disponível para esta ocorrência.'));
       comparison.append(columns);
       if (item.correctedHtml || suggestion?.html || suggestion?.css || item.remediation || item.expectedResult) {
-        comparison.append(field('Correção sugerida', suggestion?.rationale || item.remediation), field('Resultado esperado', suggestion?.expectedResult || item.expectedResult));
+        const guidance = make('dl', 'detail-grid'); guidance.append(field('Correção sugerida', suggestion?.rationale || item.remediation), field('Resultado esperado', suggestion?.expectedResult || item.expectedResult)); comparison.append(guidance);
         body.append(comparison);
       }
     }
@@ -187,7 +214,7 @@ import { CATEGORIES, categoryFor, filterResults, summarizeCategories } from './f
     if (!section) {
       section = make('section', 'report-section'); section.id = 'coverage-section';
       section.setAttribute('aria-labelledby', 'coverage-heading');
-      document.querySelector('#analysis-results').append(section);
+      const disclosure = make('details', 'optional-section'); disclosure.append(make('summary', '', 'O que foi verificado e o que precisa de avaliação manual'), section); document.querySelector('#analysis-results').append(disclosure);
     }
     section.replaceChildren();
     const heading = make('h2', '', 'Cobertura WCAG 2.2 A/AA'); heading.id = 'coverage-heading'; section.append(heading);
@@ -246,23 +273,27 @@ import { CATEGORIES, categoryFor, filterResults, summarizeCategories } from './f
   document.querySelector('#export-current-html').addEventListener('click', () => { if (lastReport) exportReport(lastReport, 'html'); });
   document.querySelector('#export-history-json').addEventListener('click', () => download('historico-wcag.json', JSON.stringify(historyState(), null, 2), 'application/json'));
   document.querySelector('#export-history-html').addEventListener('click', () => { const state = historyState(); download('historico-wcag.html', `<!doctype html><html lang="pt-BR"><meta charset="utf-8"><title>Histórico de acessibilidade</title><main><h1>Histórico de acessibilidade</h1>${(state.validReports || []).map(report => `<article><h2>${escape(report.snapshot?.title || report.target?.url)}</h2><p>${escape(report.target?.url)} · ${escape(dateLabel(report.generatedAt))}</p><p>${totals(report).violation || 0} violações; ${totals(report).review || 0} revisões humanas.</p></article>`).join('')}<h2>Falhas de captura</h2>${(state.failedAudits || []).map(item => `<p>${escape(item.target?.url)}: ${escape(item.message)}</p>`).join('')}</main></html>`, 'text/html'); });
-  window.addEventListener('hashchange', route);
+  window.addEventListener('hashchange', () => route({ focus: true }));
   document.querySelectorAll('.filter-button').forEach((button) => button.addEventListener('click', () => { activeStatus = button.dataset.filter || 'all'; document.querySelectorAll('.filter-button').forEach((item) => { item.classList.toggle('is-active', item === button); item.setAttribute('aria-pressed', String(item === button)); }); drawResults(); }));
   document.querySelector('#modal-close')?.addEventListener('click', closeModal);
   document.querySelector('[data-close-modal]')?.addEventListener('click', closeModal);
-  document.addEventListener('keydown', (event) => { if (event.key === 'Escape' && modal && !modal.hidden) { closeModal(); return; } if (event.key === 'Tab' && modal && !modal.hidden) { const focusable = [...modal.querySelectorAll('button, [href], input, select, textarea, [tabindex]:not([tabindex="-1"])')]; if (!focusable.length) return; const first = focusable[0]; const last = focusable[focusable.length - 1]; if (event.shiftKey && document.activeElement === first) { event.preventDefault(); last.focus(); } else if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first.focus(); } } });
+  document.addEventListener('keydown', (event) => { if (event.key === 'Escape' && modal && !modal.hidden) { closeModal(); return; } if (event.key === 'Tab' && modal && !modal.hidden) { const focusable = [...modal.querySelectorAll('button, [href], input, select, textarea, [tabindex]:not([tabindex="-1"])')]; if (!focusable.length) return; const first = focusable[0]; const last = focusable[focusable.length - 1]; if (event.shiftKey && (document.activeElement === first || document.activeElement === modalPanel)) { event.preventDefault(); last.focus(); } else if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first.focus(); } } });
   form?.addEventListener('submit', async (event) => {
     event.preventDefault();
+    if (analyzing) return;
     const url = String(new FormData(form).get('url') ?? '').trim();
     if (!url) return;
+    analyzing = true; form.setAttribute('aria-busy', 'true'); const submit = form.querySelector('[type=submit]'); submit.disabled = true; submit.querySelector('span').textContent = 'Analisando…';
     status.textContent = 'Analisando a URL informada…';
     try {
       const response = await fetch('/api/analyze', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ url }) });
       const payload = await response.json();
       if (!response.ok) throw new Error(payload.error || 'Não foi possível analisar a URL.');
       const report = payload.report || { target: { url }, snapshot: payload.snapshot, results: [], generatedAt: new Date().toISOString(), captureState: payload.snapshot?.captureState || 'content-unavailable', captureMessage: payload.snapshot?.captureMessage };
-      renderReport(report, payload.suggestions || []); report._suggestions = payload.suggestions || []; const state = historyState(); if (report.captureState === 'captured') state.validReports = [report, ...(state.validReports || [])]; else state.failedAudits = [{ id: crypto.randomUUID(), occurredAt: new Date().toISOString(), target: { url }, message: report.captureMessage || 'A captura não foi concluída.' }, ...(state.failedAudits || [])]; saveHistory(state); status.textContent = 'Análise concluída. Os resultados estão disponíveis na aba Análises.'; window.location.hash = 'analises'; document.querySelector('#analysis-empty')?.setAttribute('hidden', ''); document.querySelector('#analysis-results')?.removeAttribute('hidden');
+      renderReport(report, payload.suggestions || []); report._suggestions = payload.suggestions || []; const batch = { validReports: [], failedAudits: [] }; if ((report.captureState || report.snapshot?.captureState || 'captured') === 'captured') batch.validReports = [report]; else batch.failedAudits = [{ id: crypto.randomUUID(), occurredAt: new Date().toISOString(), target: { url }, message: report.captureMessage || 'A captura não foi concluída.' }]; const saved = await saveHistory(batch); status.textContent = saved ? 'Análise concluída e salva. Os resultados estão disponíveis na aba Relatórios.' : historyClient.message; window.location.hash = 'relatorios'; document.querySelector('#analysis-empty')?.setAttribute('hidden', ''); document.querySelector('#analysis-results')?.removeAttribute('hidden');
     } catch (error) { status.textContent = error instanceof Error ? error.message : 'Falha na análise.'; }
+    finally { analyzing = false; form.removeAttribute('aria-busy'); submit.disabled = false; submit.querySelector('span').textContent = 'Iniciar análise'; }
   });
   route();
+  void historyClient.initialize().then(() => { historyNotice(); route(); });
 })();
